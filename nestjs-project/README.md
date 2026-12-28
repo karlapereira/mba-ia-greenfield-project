@@ -1,3 +1,81 @@
+# StreamTube API
+
+API NestJS e worker de vídeos do StreamTube. A visão geral do projeto está no [README da raiz](../README.md).
+
+## Licença do MinIO
+
+O storage local é o MinIO AIStor Free. Ele sobe sem licença, mas recusa todas as operações S3.
+
+1. Na [página de preços do MinIO](https://min.io/pricing), escolha **Get Started** no plano Free e faça o cadastro ([documentação da licença](https://docs.min.io/aistor/operations/licenses/), [termos](https://www.min.io/legal/aistor-free-agreement)).
+2. Salve o arquivo recebido como `nestjs-project/minio.license`. O Git o ignora.
+
+Sem a licença, ainda é possível trabalhar em tudo que não usa vídeos:
+
+```bash
+docker compose up -d --no-deps db mailpit nestjs-api
+```
+
+## Rodar a API e o worker
+
+```bash
+cp .env.example .env                                            # apenas na primeira vez
+docker compose up -d
+docker compose exec nestjs-api npm install                      # apenas na primeira vez
+docker compose exec nestjs-api npm run migration:run
+docker compose exec -d nestjs-api npm run start:dev
+docker compose exec -d video-worker npm run start:worker:dev
+```
+
+A API funciona com o worker parado: os uploads ficam na fila até ele voltar.
+
+## Enviar um vídeo
+
+Com um usuário cadastrado e confirmado (o e-mail chega em http://localhost:8025), `curl` e `jq` instalados, e um arquivo de até 32 MiB, que cabe em uma única parte:
+
+```bash
+API=http://localhost:3000
+FILE=video.mp4
+JSON='Content-Type: application/json'
+
+TOKEN=$(curl -s $API/auth/login -H "$JSON" \
+  -d '{"email":"voce@example.com","password":"sua-senha"}' | jq -r .access_token)
+AUTH="Authorization: Bearer $TOKEN"
+
+# 1. Cria o rascunho
+ID=$(curl -s $API/videos -H "$AUTH" -H "$JSON" \
+  -d "{\"filename\":\"$FILE\",\"size_bytes\":$(stat -c %s "$FILE")}" | jq -r .id)
+
+# 2. Envia a parte direto ao storage
+URL=$(curl -s $API/videos/$ID/upload/part-urls -H "$AUTH" -H "$JSON" \
+  -d '{"part_numbers":[1]}' | jq -r '.urls[0].url')
+ETAG=$(curl -s -D - -o /dev/null -T "$FILE" "$URL" | tr -d '\r"' | awk 'tolower($1)=="etag:"{print $2}')
+
+# 3. Conclui o upload; o worker processa em seguida
+curl -s $API/videos/$ID/upload/complete -H "$AUTH" -H "$JSON" \
+  -d "{\"parts\":[{\"part_number\":1,\"etag\":\"\\\"$ETAG\\\"\"}]}"
+
+# 4. Consulta o estado até aparecer "ready"
+curl -s $API/videos/$ID -H "$AUTH" | jq
+```
+
+Arquivos maiores têm mais de uma parte: divida o arquivo em blocos de `part_size_bytes` e repita o passo 2 para cada um.
+
+## Testes
+
+```bash
+docker compose stop video-worker                                # ele consumiria os jobs dos testes
+docker compose exec nestjs-api npm test -- --runInBand
+docker compose exec nestjs-api npm run test:e2e
+```
+
+Sem a licença do MinIO, use `docker compose exec -e TEST_STORAGE=memory nestjs-api …`, que troca o storage por um dublê em memória. Os testes de `src/storage/*.integration-spec.ts` continuam exigindo o MinIO.
+
+## Contrato OpenAPI
+
+`npm run openapi:export` atualiza `openapi.json`. Os endpoints de vídeo ainda **não** foram sincronizados com o frontend: rodar `scripts/sync-openapi.sh` fica para a etapa de frontend da Fase 03.
+
+---
+
 <p align="center">
   <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
 </p>

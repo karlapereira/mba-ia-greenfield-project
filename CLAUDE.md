@@ -6,13 +6,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 StreamTube — a video sharing platform (YouTube-like). Users can upload, manage, and publish videos. Anonymous users can watch freely; social features (comments, subscriptions, likes) require authentication.
 
-More info in the project overview: [docs/project-plan.md](docs/project-plan.md) (written in Portuguese; 7 phases — Phases 01 and 02 are done, backend + frontend; Phase 03 onward — upload/processing, video management, watch page, social, home/search — is not started).
+More info in the project overview: [docs/project-plan.md](docs/project-plan.md) (written in Portuguese; 7 phases — Phases 01 and 02 are done, backend + frontend; the backend of Phase 03, upload/processing, is implemented, its frontend is not; Phase 04 onward — video management, watch page, social, home/search — is not started).
 
 ## Repository Structure
 
 Monorepo with two independently-dockerized subprojects. **Each has its own `CLAUDE.md` with its commands, test conventions, and environment rules — read it before working there.**
 
-- `nestjs-project/` — Backend API (NestJS 11, TypeORM, PostgreSQL 17, Mailpit). Modules today: `auth`, `users`, `channels`, `mail`.
+- `nestjs-project/` — Backend API (NestJS 11, TypeORM, PostgreSQL 17, Mailpit, MinIO) and the video worker, a second entrypoint of the same project. Modules today: `auth`, `users`, `channels`, `mail`, `videos`, `storage`, `queue`, `media`, `worker`.
 - `next-frontend/` — Next.js 16 (App Router, React 19, Tailwind v4, shadcn/ui). Auth screens only so far.
 - `docs/` — project plan, per-phase/per-task planning artifacts, technical decisions, diagrams.
 - `.claude/` — rules (path-scoped, auto-load when you edit matching files), skills, and sub-agents. The rules in `.claude/rules/` are binding; skim the ones matching the files you touch.
@@ -24,11 +24,11 @@ Monorepo with two independently-dockerized subprojects. **Each has its own `CLAU
 See `docs/diagrams/software-arch.mermaid` for the full diagram. Key containers:
 
 - **Frontend** (Next.js) → calls API via REST, streams from Object Storage
-- **API** (Nest.js) → business rules, auth, reads/writes DB, uploads to storage, publishes jobs to queue, sends emails
-- **Video Worker** (FFmpeg) → consumes jobs from queue, processes videos, updates DB and storage *(planned, Phase 03)*
+- **API** (Nest.js) → business rules, auth, reads/writes DB, signs storage URLs, publishes jobs to queue, sends emails
+- **Video Worker** (FFmpeg) → separate process (`nestjs-project/src/worker/main.ts`); consumes jobs from queue, processes videos, updates DB and storage
 - **Database** (PostgreSQL) → users, channels, videos, comments, likes
-- **Object Storage** (S3/MinIO) → video files and thumbnails *(planned, Phase 03)*
-- **Message Queue** (TBD) → video processing job queue *(planned, Phase 03)*
+- **Object Storage** (S3/MinIO) → video files and thumbnails
+- **Message Queue** (pg-boss, in the same PostgreSQL) → video processing job queue
 - **Email Service** (SMTP; Mailpit locally, UI on :8025) → account confirmation and password recovery
 
 ### Cross-project contracts (the parts that span both subprojects)
@@ -37,6 +37,7 @@ See `docs/diagrams/software-arch.mermaid` for the full diagram. Key containers:
 - **OpenAPI is the single source of truth for wire shapes.** Chain: backend `npm run openapi:export` → `nestjs-project/openapi.json` → `scripts/sync-openapi.sh` → `next-frontend/openapi.json` → `npm run openapi:types` → `lib/api/types.gen.ts` (generated, never hand-edit). After changing any backend controller/DTO, regenerate and sync, otherwise frontend types drift. No DTO is hand-duplicated on the frontend.
 - **Auth.** Backend: JWT access + refresh-token rotation with token families and a grace window; `JwtAuthGuard` and `ThrottlerGuard` are global `APP_GUARD`s, so every endpoint is protected unless marked `@Public()`; every signed token needs a unique `jti` (details in `.claude/rules/auth-jwt.md`). Frontend: tokens live in an `iron-session` cookie (`lib/auth/session.ts`), refreshed server-side with a single-flight promise (`lib/auth/refresh.ts`).
 - **Error contract.** Backend services throw `DomainException` subclasses (`errorCode` + `httpStatus`), mapped to a common error envelope by global exception filters; the BFF translates these via `lib/auth/error-mapping.ts`.
+- **Video files never go through the API or the BFF.** Clients upload parts to and read from storage with presigned URLs. A video changes to `uploaded` and its job is queued in one DB transaction (`queue/typeorm-db.adapter.ts`); every status change is a conditional `UPDATE`, so repeated jobs and requests are safe.
 - **Database schema** is migration-only (`synchronize: false`). Never edit an already-run migration — create a new one.
 
 ## Common Commands
@@ -45,7 +46,7 @@ Everything runs **inside the containers** except where noted; the full command l
 
 ```bash
 # Backend (from nestjs-project/)
-docker compose up -d                                          # api + db + mailpit
+docker compose up -d                                          # api + worker + db + mailpit + minio (needs minio.license, see its README)
 docker compose exec nestjs-api npm run migration:run          # required on first run
 docker compose exec nestjs-api npm test -- path/to/file.spec.ts   # single unit/integration test
 docker compose exec nestjs-api npm test -- --runInBand        # full unit + integration (shared test DB: always in band)
@@ -59,7 +60,7 @@ docker compose exec next-frontend npx tsc --noEmit && docker compose exec next-f
 npx playwright test tests/foo.e2e-spec.ts                     # E2E runs on the HOST; needs dev server up with MSW_ENABLED=true
 ```
 
-Do not start the app servers (`start:dev`, `npm run dev`) unless the user explicitly asks to run the app; "start the environment" means containers only. Long-running commands must go to the background.
+Do not start the app servers (`start:dev`, `start:worker:dev`, `npm run dev`) unless the user explicitly asks to run the app; "start the environment" means containers only. Long-running commands must go to the background.
 
 ### Test suffixes (different per subproject)
 

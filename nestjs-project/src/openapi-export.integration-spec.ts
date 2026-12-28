@@ -128,4 +128,43 @@ describe('exportSpec (integration)', () => {
       }
     }
   });
+
+  describe('video endpoints', () => {
+    const PLAYBACK = '/videos/{id}/playback';
+    const ENDPOINTS: [string, string, string[]][] = [
+      ['post', '/videos', ['201', '400', '401', '404', '409', '413']],
+      ['get', '/videos/{id}', ['200', '400', '401', '404']],
+      ['get', PLAYBACK, ['200', '400', '401', '404', '409']],
+      ['get', '/videos/{id}/download', ['200', '400', '401', '404', '409']],
+      [
+        'post',
+        '/videos/{id}/upload/part-urls',
+        ['200', '400', '401', '404', '409', '422'],
+      ],
+      ['get', '/videos/{id}/upload/parts', ['200', '400', '401', '404', '409']],
+      [
+        'post',
+        '/videos/{id}/upload/complete',
+        ['200', '400', '401', '404', '409', '422'],
+      ],
+      ['delete', '/videos/{id}/upload', ['204', '400', '401', '404', '409']],
+    ];
+
+    it.each(ENDPOINTS)(
+      'documents %s %s with its responses and authentication',
+      (method, path, statuses) => {
+        const paths = document.paths as Record<
+          string,
+          Record<string, { responses: object; security?: object[] }>
+        >;
+        const operation = paths[path]?.[method];
+
+        expect(operation).toBeDefined();
+        expect(Object.keys(operation.responses).sort()).toEqual(statuses);
+        expect(operation.security).toEqual(
+          path === PLAYBACK ? undefined : [{ 'access-token': [] }],
+        );
+      },
+    );
+  });
 });

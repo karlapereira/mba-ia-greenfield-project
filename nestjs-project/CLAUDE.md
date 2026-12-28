@@ -13,6 +13,7 @@ docker compose ps   # all services must show status "running"
 Then verify each infrastructure service is actually ready to accept connections — not just running:
 
 - **PostgreSQL:** `docker compose exec db pg_isready -U streamtube` — expect `accepting connections`
+- **MinIO:** `curl -f http://localhost:9000/minio/health/live` — it is healthy even without a valid license, but then denies every S3 operation; check `docker compose logs minio`
 
 Only start the NestJS dev server (`npm run start:dev`) when the user **explicitly** asks to run the application — never as part of "start the environment".
 
@@ -29,11 +30,17 @@ docker compose exec nestjs-api npm install
 
 # Run the dev server (watch mode)
 docker compose exec nestjs-api npm run start:dev
+
+# Run the video worker (watch mode)
+docker compose exec video-worker npm run start:worker:dev
 ```
 
 Services:
 - `nestjs-api` — NestJS API, port `3000`
-- `db` — PostgreSQL 17, port `5432`, database `streamtube`, user/password `streamtube`
+- `video-worker` — same image, idle until the worker is started; no port
+- `db` — PostgreSQL 17, port `5432`, database `streamtube`, user/password `streamtube`; the `pgboss` schema holds the queue
+- `mailpit` — SMTP `1025`, UI `8025`
+- `minio` — AIStor Free, S3 on port `9000`, console on `9001`. Needs the file `minio.license` (gitignored; see `README.md`). Without it, `docker compose up` fails to create this container; start the others with `docker compose up -d --no-deps db mailpit nestjs-api`
 
 All verification and teardown commands run on the **host machine**:
 
@@ -62,6 +69,8 @@ docker compose down
 npm run start:dev                        # Dev server with hot-reload
 npm run build                            # Compile to dist/
 npm run start:prod                       # Run compiled build
+npm run start:worker:dev                 # Video worker with hot-reload (in the video-worker container)
+npm run start:worker:prod                # Run compiled worker
 
 npm test                                 # Unit tests
 npm run test:watch                       # Unit tests in watch mode
@@ -91,6 +100,16 @@ docker compose exec nestjs-api npm test -- --runInBand
 docker compose exec nestjs-api npm run test:e2e   # already configured
 ```
 
+**Stop the worker before running tests** (`docker compose stop video-worker`): it uses the same database and would consume the jobs that the suites publish.
+
+Storage tests use the real MinIO, in the bucket `streamtube-test`. Without a license, replace it with the double in `src/test/in-memory-storage.ts`:
+
+```bash
+docker compose exec -e TEST_STORAGE=memory nestjs-api npm test -- --runInBand
+```
+
+Even so, `src/storage/*.integration-spec.ts` fails without MinIO, because it tests the S3 contract itself.
+
 Parallel execution causes FK violations, deadlocks, and cross-suite contamination because suites truncate or seed shared tables concurrently.
 
 During active development, run only the tests related to the file being changed (`npm test -- path/to/file.spec.ts`). Before declaring a task done, run the full suite — see the global `CLAUDE.md` → "Definition of Done (Technical)".
@@ -99,7 +118,7 @@ During active development, run only the tests related to the file being changed 
 
 Commands that never exit (dev server, watch modes) must be run in background in the Bash tool — otherwise the agent blocks indefinitely waiting for the process to return.
 
-This applies to: `start:dev`, `start:prod`, `test:watch`, and any other persistent process.
+This applies to: `start:dev`, `start:prod`, `start:worker:dev`, `start:worker:prod`, `test:watch`, and any other persistent process.
 
 ## Test Type Selection
 
@@ -148,6 +167,8 @@ NestJS with standard module structure. Source lives in `src/`, compiled output i
 
 - Each domain feature gets its own module (e.g., `UsersModule`, `VideosModule`) registered in `AppModule`
 - Controllers handle HTTP routing; Services hold business logic; both are scoped to their module
+- Two entrypoints share the code: `src/main.ts` (API) and `src/worker/main.ts` (worker, no HTTP). `VideosModule` holds the domain and is used by both; video controllers live in `videos/api/`, so the worker does not load auth and mail. API modules never import from `worker/`
+- `QueueService` owns pg-boss and the definition of every queue. `createQueue` does not change a queue that already exists
 
 ## Code Conventions
 
