@@ -238,6 +238,9 @@ _Subprojects in scope:_
 
 **Decision:** A (@nestjs/throttler)
 
+**Revisions:**
+- 2026-12-06 — The `ThrottlerGuard` is registered as a global `APP_GUARD`, so the limit (10 req/60 s) applies to every endpoint, not only `AuthModule`; new endpoints tune it with `@Throttle`/`@SkipThrottle`. Rationale: the `AuthModule`-scoped wording does not match the behavior of `APP_GUARD` in the code; found while planning Phase 03.
+
 ---
 
 ## TD-09: Refresh Token Format

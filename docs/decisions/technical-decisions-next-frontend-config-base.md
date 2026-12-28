@@ -161,6 +161,9 @@ One key, public, used both server and client. Works only when a reverse proxy / 
 
 **Decision:** **A (Strict BFF — single server-only `API_URL`)**
 
+**Revisions:**
+- 2026-12-06 — Strict BFF scoping: only the NestJS API URL is server-only. Object storage is outside the BFF boundary; presigned URLs (public storage endpoint, bucket CORS) are the only browser-to-storage path (Phase 03 TD-03/TD-05/TD-12). Rationale: up to 10 GiB cannot flow through the API/BFF; 'eliminates CORS' applies to the API, not to storage.
+
 ---
 
 ## Initial canonical env-key set (informative — consequence of TD-01..TD-03)
