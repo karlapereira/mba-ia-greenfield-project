@@ -26,6 +26,15 @@ export function createTestDataSource(
 export async function cleanAllTables(dataSource: DataSource): Promise<void> {
   await dataSource.query('DELETE FROM "refresh_tokens"');
   await dataSource.query('DELETE FROM "verification_tokens"');
+  await dataSource.query('DELETE FROM "videos"');
   await dataSource.query('DELETE FROM "channels"');
   await dataSource.query('DELETE FROM "users"');
+}
+
+/** Removes every job; does nothing when pg-boss has not created its schema. */
+export async function cleanAllJobs(dataSource: DataSource): Promise<void> {
+  const [{ job_table }] = await dataSource.query<
+    { job_table: string | null }[]
+  >(`SELECT to_regclass('pgboss.job') AS job_table`);
+  if (job_table) await dataSource.query('DELETE FROM pgboss.job');
 }
