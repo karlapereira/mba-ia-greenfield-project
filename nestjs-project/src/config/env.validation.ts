@@ -1,5 +1,18 @@
 import * as Joi from 'joi';
 
+const MIB = 1024 * 1024;
+const S3_MIN_PART_SIZE_BYTES = 5 * MIB;
+const S3_MAX_PART_SIZE_BYTES = 5 * 1024 * MIB;
+const MAX_VIDEO_SIZE_BYTES = 10 * 1024 * MIB;
+/** SigV4 presigned URLs are valid for at most seven days. */
+const MAX_PRESIGNED_URL_TTL_SECONDS = 7 * 24 * 60 * 60;
+/** pg-boss rejects job expirations of 24 hours or more. */
+const PG_BOSS_EXPIRE_LIMIT_SECONDS = 24 * 60 * 60;
+
+const positiveInteger = () => Joi.number().integer().min(1);
+const presignedUrlTtl = () =>
+  positiveInteger().max(MAX_PRESIGNED_URL_TTL_SECONDS);
+
 export const envValidationSchema = Joi.object({
   NODE_ENV: Joi.string()
     .valid('development', 'production', 'test')
@@ -21,4 +34,35 @@ export const envValidationSchema = Joi.object({
   MAIL_PORT: Joi.number().default(1025),
   MAIL_FROM: Joi.string().default('"StreamTube" <noreply@streamtube.com>'),
   SWAGGER_ENABLED: Joi.string().valid('true', 'false').default('false'),
+  S3_ENDPOINT: Joi.string().uri().default('http://minio:9000'),
+  S3_PUBLIC_ENDPOINT: Joi.string().uri().default('http://localhost:9000'),
+  S3_REGION: Joi.string().default('us-east-1'),
+  S3_BUCKET: Joi.string().required(),
+  S3_ACCESS_KEY_ID: Joi.string().required(),
+  S3_SECRET_ACCESS_KEY: Joi.string().required(),
+  S3_FORCE_PATH_STYLE: Joi.string().valid('true', 'false').default('true'),
+  S3_CORS_ALLOWED_ORIGINS: Joi.string().default('http://localhost:3001'),
+  VIDEO_MAX_SIZE_BYTES: positiveInteger()
+    .max(MAX_VIDEO_SIZE_BYTES)
+    .default(MAX_VIDEO_SIZE_BYTES),
+  VIDEO_PART_SIZE_BYTES: Joi.number()
+    .integer()
+    .min(S3_MIN_PART_SIZE_BYTES)
+    .max(S3_MAX_PART_SIZE_BYTES)
+    .default(32 * MIB),
+  VIDEO_PART_URL_TTL_SECONDS: presignedUrlTtl().default(3600),
+  VIDEO_PART_URLS_PER_REQUEST: positiveInteger().default(50),
+  VIDEO_MAX_PENDING_UPLOADS: positiveInteger().default(5),
+  VIDEO_UPLOAD_EXPIRATION_HOURS: positiveInteger().default(24),
+  VIDEO_PLAYBACK_URL_TTL_SECONDS: presignedUrlTtl().default(3600),
+  VIDEO_DOWNLOAD_URL_TTL_SECONDS: presignedUrlTtl().default(900),
+  VIDEO_JOB_RETRY_LIMIT: Joi.number().integer().min(0).default(3),
+  VIDEO_JOB_RETRY_DELAY_SECONDS: Joi.number().integer().min(0).default(30),
+  VIDEO_JOB_EXPIRE_SECONDS: positiveInteger()
+    .less(PG_BOSS_EXPIRE_LIMIT_SECONDS)
+    .default(1200),
+  VIDEO_JOB_TIMEOUT_SECONDS: positiveInteger()
+    .less(Joi.ref('VIDEO_JOB_EXPIRE_SECONDS'))
+    .default(900),
+  VIDEO_WORKER_CONCURRENCY: positiveInteger().default(1),
 });

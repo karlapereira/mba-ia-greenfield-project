@@ -1,8 +1,9 @@
 services:
   nestjs-api:
-    build: 
+    build:
       context: .
       dockerfile: Dockerfile.dev
+    image: streamtube-nestjs-dev
     ports:
       - 3000:3000
     volumes:
@@ -12,6 +13,26 @@ services:
         condition: service_healthy
       mailpit:
         condition: service_started
+      minio:
+        condition: service_healthy
+
+  # Same image as the API, separate process and container. It starts idle; run
+  # the worker with `docker compose exec video-worker npm run start:worker:dev`.
+  video-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    image: streamtube-nestjs-dev
+    init: true
+    cpus: 2
+    mem_limit: 1g
+    volumes:
+      - .:/home/node/app
+    depends_on:
+      db:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
 
   db:
     image: postgres:17
@@ -33,4 +54,30 @@ services:
       - "1025:1025"
       - "8025:8025"
 
+  # AIStor Free. Without a valid license file the server starts but denies every
+  # S3 operation; see README.md for how to obtain `minio.license`.
+  minio:
+    image: quay.io/minio/aistor/minio:RELEASE.2026-09-19T17-05-25Z@sha256:107cf2014a9583c74c11e3cdbd6903d89c2244355886b89ce532f4ecae9c23f3
+    command: minio server /data --console-address :9001 --license /minio.license
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      - MINIO_ROOT_USER=${S3_ACCESS_KEY_ID}
+      - MINIO_ROOT_PASSWORD=${S3_SECRET_ACCESS_KEY}
+    volumes:
+      - minio-data:/data
+      - type: bind
+        source: ./minio.license
+        target: /minio.license
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
+volumes:
+  minio-data:
