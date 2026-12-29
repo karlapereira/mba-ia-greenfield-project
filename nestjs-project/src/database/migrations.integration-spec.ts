@@ -42,16 +42,13 @@ describe('Database migrations (integration)', () => {
 
     await dataSource.initialize();
 
-    await Promise.all([
-      ...MANAGED_TABLES.map((table) =>
-        dataSource.query(`DROP TABLE IF EXISTS "${table}" CASCADE`),
-      ),
-      dataSource.query(`DROP TABLE IF EXISTS "migrations" CASCADE`),
-    ]);
-    await Promise.all(
-      MANAGED_ENUMS.map((name) =>
-        dataSource.query(`DROP TYPE IF EXISTS "${name}"`),
-      ),
+    // One statement for all: parallel drops of related tables can deadlock.
+    const tables = [...MANAGED_TABLES, 'migrations'];
+    await dataSource.query(
+      `DROP TABLE IF EXISTS ${tables.map((name) => `"${name}"`).join(', ')} CASCADE`,
+    );
+    await dataSource.query(
+      `DROP TYPE IF EXISTS ${MANAGED_ENUMS.map((name) => `"${name}"`).join(', ')}`,
     );
   });
 
