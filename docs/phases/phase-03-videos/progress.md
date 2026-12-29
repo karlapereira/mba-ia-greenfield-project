@@ -3,7 +3,16 @@
 **Status:** completed
 **SIs:** 21/21 completed
 
-**Last full run (2026-12-28, real MinIO):** unit + integration 361/361; e2e 101/101; `tsc --noEmit` 0. ESLint reports only the 190 problems that existed before this phase.
+**Last full run (2026-12-28, real MinIO):** unit + integration 361/361; e2e 101/101; `tsc --noEmit` 0; `npm run lint` 0 problems; `npm run build` ok. The 190 lint problems that existed before this phase were fixed in a separate commit.
+
+**Acceptance review (2026-12-28):** the 99 acceptance criteria of the 21 SIs were checked one by one and all are met. Those that automated tests do not cover were checked by hand:
+
+- SI-03.1: files kept after a full `docker compose down` and `up -d`; console login.
+- SI-03.4 and SI-03.15: FFmpeg 5.1.9 and user `node` in both containers; no open port in the worker; the API answers with the worker stopped, and the waiting video is processed when the worker starts.
+- SI-03.6: `ETag` exposed to `http://localhost:3001`.
+- SI-03.21: export with MinIO stopped, with no difference from the committed `openapi.json`.
+
+**10 GiB upload (2026-12-28):** an MP4 of exactly 10,737,418,240 bytes was uploaded in 320 parts, 4 at a time, in 58 s on the local machine. API memory went from 821 to 861 MiB, and the median of `GET /videos/:id` from 4 to 42 ms. The video was `ready` 11 s after the worker started, a range from the middle returned `206`, and the download was identical. The file was a 5-second video with padding, so this does not measure the processing of a long video.
 
 **Manual check (2026-12-28):** the walkthrough of `nestjs-project/README.md` was run with the API and the worker as separate processes and the real MinIO, using a 5-second video sent in one part. The video reached `ready`, playback returned `206` for a middle range, and the downloaded file was identical to the original.
 
@@ -14,7 +23,7 @@
 - **Tests:** no tests
 - **Observations:**
   - With the license, the container is healthy and the console accepts the `.env` credentials.
-  - Persistence was checked by removing and recreating only the `minio` container, not with a full `docker compose down`: the `db` service has no named volume, so `down` followed by `up` starts with an empty database. This existed before the phase and is a separate task.
+  - `docker compose down` keeps the files but not the database, because the `db` service has no named volume. This existed before the phase and is a separate task.
   - Without a license the server starts and is healthy, but denies every S3 operation.
   - The fallback of TD-01 (community `minio/minio` image) is no longer published.
 

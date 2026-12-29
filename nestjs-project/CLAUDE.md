@@ -55,9 +55,14 @@ docker compose exec db pg_isready -U streamtube
 docker compose logs nestjs-api
 docker compose logs db
 
-# Tear down the entire environment
+# Stop the environment and keep the data
+docker compose stop
+
+# Remove the containers
 docker compose down
 ```
+
+**`docker compose down` empties the database.** `db` has no named volume, so the next `up` starts with a new one: run `migration:run` again. The files in MinIO are kept (`minio-data`), but their `videos` rows are gone.
 
 ## Commands
 
@@ -72,13 +77,13 @@ npm run start:prod                       # Run compiled build
 npm run start:worker:dev                 # Video worker with hot-reload (in the video-worker container)
 npm run start:worker:prod                # Run compiled worker
 
-npm test                                 # Unit tests
+npm test                                 # Unit + integration tests (always add -- --runInBand)
 npm run test:watch                       # Unit tests in watch mode
 npm run test:cov                         # Coverage report
 npm run test:e2e                         # End-to-end tests (always with --runInBand)
 
 npx tsc --noEmit                         # Type-check (required before declaring a task done)
-npm run lint                             # ESLint with auto-fix
+npm run lint                             # ESLint with auto-fix; must end with zero problems
 npm run format                           # Prettier formatting
 ```
 
@@ -108,7 +113,7 @@ Storage tests use the real MinIO, in the bucket `streamtube-test`. Without a lic
 docker compose exec -e TEST_STORAGE=memory nestjs-api npm test -- --runInBand
 ```
 
-Even so, `src/storage/*.integration-spec.ts` fails without MinIO, because it tests the S3 contract itself.
+Even so, `src/storage/*.integration-spec.ts` fails without MinIO, because it tests the S3 contract itself. The double does not replace the full run before a task is done: it hid a pagination loop in `listParts` that only the real MinIO showed.
 
 Parallel execution causes FK violations, deadlocks, and cross-suite contamination because suites truncate or seed shared tables concurrently.
 
@@ -168,6 +173,7 @@ NestJS with standard module structure. Source lives in `src/`, compiled output i
 - Each domain feature gets its own module (e.g., `UsersModule`, `VideosModule`) registered in `AppModule`
 - Controllers handle HTTP routing; Services hold business logic; both are scoped to their module
 - Two entrypoints share the code: `src/main.ts` (API) and `src/worker/main.ts` (worker, no HTTP). `VideosModule` holds the domain and is used by both; video controllers live in `videos/api/`, so the worker does not load auth and mail. API modules never import from `worker/`
+- `StorageService` is the only code that talks to S3. It has two endpoints: `S3_ENDPOINT` (inside the Compose network) and `S3_PUBLIC_ENDPOINT` (in URLs given to clients). The host is part of the signature, so a presigned URL cannot be rewritten from one to the other
 - `QueueService` owns pg-boss and the definition of every queue. `createQueue` does not change a queue that already exists
 
 ## Code Conventions
@@ -175,7 +181,10 @@ NestJS with standard module structure. Source lives in `src/`, compiled output i
 - **TypeScript:** `nodenext` module resolution, `ES2023` target, `strictNullChecks` on, `noImplicitAny` off
 - **Decorators:** `emitDecoratorMetadata` + `experimentalDecorators` enabled — required for NestJS DI
 - **Prettier:** single quotes, trailing commas everywhere
-- **ESLint:** `no-explicit-any` allowed; `no-floating-promises` and `no-unsafe-argument` are warnings
+- **ESLint:** `no-explicit-any` allowed; `no-floating-promises` and `no-unsafe-argument` are warnings, but the baseline is zero problems, so fix them too. In tests, avoid `as any`:
+  - type mocks with `MockedMethods<T>` (`src/test/mocked-methods.ts`), not `jest.Mocked<T>`, which triggers `unbound-method`
+  - cast the `supertest` body to the expected shape (`response.body as { id: string }`)
+  - `as any` also hides real errors, such as `null` in a TypeORM `where`, which is ignored
 
 ## REST Conventions
 
