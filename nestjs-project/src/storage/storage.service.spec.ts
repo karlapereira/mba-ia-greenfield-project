@@ -148,6 +148,37 @@ describe('StorageService', () => {
     });
   });
 
+  describe('listParts', () => {
+    const page = (partNumber: number, truncated: boolean, marker: string) =>
+      ({
+        Parts: [{ PartNumber: partNumber, ETag: 'a', Size: 1 }],
+        IsTruncated: truncated,
+        NextPartNumberMarker: marker,
+      }) as never;
+
+    it('should stop at the last page when MinIO returns the marker "0"', async () => {
+      send.mockResolvedValue(page(1, false, '0'));
+
+      await expect(service.listParts(KEY, 'upload-1')).resolves.toHaveLength(1);
+      expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it('should follow the marker while the list is truncated', async () => {
+      send
+        .mockResolvedValueOnce(page(1, true, '1'))
+        .mockResolvedValueOnce(page(2, false, '0'));
+
+      const parts = await service.listParts(KEY, 'upload-1');
+
+      expect(parts.map(({ partNumber }) => partNumber)).toEqual([1, 2]);
+      expect(send).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          input: expect.objectContaining({ PartNumberMarker: '1' }) as object,
+        }),
+      );
+    });
+  });
+
   it('should treat aborting a missing upload as success', async () => {
     send.mockRejectedValueOnce(s3Error('NoSuchUpload') as never);
 

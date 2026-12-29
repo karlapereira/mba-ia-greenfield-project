@@ -6,9 +6,9 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   ListMultipartUploadsCommand,
+  ListPartsCommand,
   PutObjectCommand,
   UploadPartCommand,
-  paginateListParts,
   type S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -96,12 +96,19 @@ export class StorageService implements OnApplicationShutdown {
 
   async listParts(key: string, uploadId: string): Promise<UploadedPart[]> {
     const parts: UploadedPart[] = [];
+    let marker: string | undefined;
     try {
-      const pages = paginateListParts(
-        { client: this.internalClient },
-        { Bucket: this.bucket, Key: key, UploadId: uploadId },
-      );
-      for await (const page of pages) {
+      // Not `paginateListParts`: it ignores `IsTruncated`, and MinIO ends the
+      // list with the marker "0", which makes it start over forever.
+      do {
+        const page = await this.internalClient.send(
+          new ListPartsCommand({
+            Bucket: this.bucket,
+            Key: key,
+            UploadId: uploadId,
+            PartNumberMarker: marker,
+          }),
+        );
         for (const part of page.Parts ?? []) {
           parts.push({
             partNumber: part.PartNumber ?? 0,
@@ -109,7 +116,8 @@ export class StorageService implements OnApplicationShutdown {
             sizeBytes: part.Size ?? 0,
           });
         }
-      }
+        marker = page.IsTruncated ? page.NextPartNumberMarker : undefined;
+      } while (marker);
     } catch (error) {
       if (hasName(error, 'NoSuchUpload')) {
         throw new StorageUploadNotFoundError({ cause: error });
