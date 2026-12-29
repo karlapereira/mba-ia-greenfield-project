@@ -18,14 +18,14 @@ Este é um projeto greenfield desenvolvido para demonstrar como construir uma ap
 
 ## Quadro Branco
 
-- [Quadro Branco](./whiteboard.png)
+- [Quadro Branco](./whiteboard.svg)
 
 ---
 
 ## 🎨 Design System (Figma)
 
 - [FC Tube.fig](./FC%20Tube.fig) — arquivo-fonte do **design system** do projeto no Figma.
-- [FC Tube sem padrão.fig](./FC%20Tube%20sem%20padrao.fig) — arquivo-fonte puro, sem tokens, cores, tipografia e espaçamento.
+- [FC Tube sem padrão.fig](./FC%20Tube%20sem%20padr%C3%A3o.fig) — arquivo-fonte puro, sem tokens, cores, tipografia e espaçamento.
 
 Contém os fundamentos visuais do StreamTube — tokens (cores, tipografia, espaçamento, raios), componentes e as telas da plataforma. É a referência de design para a implementação do frontend: os componentes em `next-frontend/components/ui` (shadcn) e os tokens em `next-frontend/app/globals.css` derivam deste arquivo. Abra-o no Figma (`Arquivo → Importar`) para consultar especificações e estados visuais.
 
@@ -43,7 +43,7 @@ O projeto é um monorepo baseado em containers Docker. Cada subprojeto sobe sua 
 
 - **Frontend** (Next.js 16, App Router + React Server Components) — interface da plataforma. Segue o **modelo BFF**: o navegador nunca chama a API NestJS diretamente; todo tráfego passa por Route Handlers same-origin em `app/api/**`, que fazem proxy server-side para a API.
 - **API** (NestJS 11) — regras de negócio, autenticação (JWT + refresh token rotation), envio de e-mails e acesso ao banco.
-- **Database** (PostgreSQL 17) — usuários, canais e tokens de autenticação.
+- **Database** (PostgreSQL 17) — usuários, canais, tokens de autenticação, vídeos e a fila de processamento.
 - **Email Service** (Mailpit) — captura os e-mails transacionais (confirmação de conta e recuperação de senha) em uma UI local.
 - **Video Worker** (NestJS + FFmpeg) — processo separado da API que valida os vídeos, extrai metadados e gera thumbnails.
 - **Object Storage** (S3/MinIO) — arquivos de vídeo e thumbnails. O cliente envia e lê os arquivos direto do storage, por URLs temporárias; eles nunca passam pela API.
@@ -91,6 +91,10 @@ Serviços disponíveis:
 | MinIO (S3 / console) | http://localhost:9000 / http://localhost:9001 |
 | Swagger (opcional) | http://localhost:3000/api/docs — habilite com `SWAGGER_ENABLED=true` |
 
+O passo a passo para enviar um vídeo com `curl` está em [nestjs-project/README.md](nestjs-project/README.md#enviar-um-vídeo).
+
+> Para parar o ambiente, use `docker compose stop`. O `docker compose down` mantém os arquivos do MinIO, mas **apaga os dados do banco**: depois dele, rode as migrations de novo.
+
 ### 2. Frontend (Next.js)
 
 ```bash
@@ -118,7 +122,11 @@ docker compose stop video-worker                      # o worker consumiria os j
 docker compose exec nestjs-api npm test -- --runInBand   # unitários + integração
 docker compose exec nestjs-api npm run test:e2e       # end-to-end (HTTP via supertest)
 docker compose exec nestjs-api npm run test:cov       # cobertura
+docker compose exec nestjs-api npx tsc --noEmit       # checagem de tipos
+docker compose exec nestjs-api npm run lint           # ESLint
 ```
+
+Os testes de vídeo usam o MinIO real e, por isso, precisam da licença. Veja como rodar sem ela em [nestjs-project/README.md](nestjs-project/README.md#testes).
 
 Sufixos: `*.spec.ts` (unitário), `*.integration-spec.ts` (integração com banco real), `*.e2e-spec.ts` (end-to-end). Testes de integração/e2e rodam com `--runInBand`.
 
@@ -134,7 +142,7 @@ Sufixos: `*.test.ts(x)` (unitário), `*.integration.test.ts(x)` (Route Handlers 
 
 ## ✅ Funcionalidades implementadas
 
-**Fase 01 — Configuração base** e **Fase 02 — Autenticação** estão concluídas (backend + frontend). O backend da **Fase 03 — Upload e processamento de vídeos** está implementado; o frontend dessa fase ainda não.
+**Fase 01 — Configuração base** e **Fase 02 — Autenticação** estão concluídas (backend + frontend). O backend da **Fase 03 — Upload e processamento de vídeos** também está concluído; o frontend dessa fase ainda não foi iniciado.
 
 ### Autenticação (Fase 02)
 
@@ -173,6 +181,12 @@ Segurança: senhas com **Argon2**, **JWT** com `JwtAuthGuard` global (opt-out vi
 | `GET /videos/:id` | Estado e metadados do vídeo (só o dono) |
 | `GET /videos/:id/playback` | URL temporária de reprodução, com `Range` (anônimo em vídeo publicado) |
 | `GET /videos/:id/download` | URL temporária de download (exige login) |
+
+Como funciona:
+
+1. O cliente cria o rascunho, envia as partes direto ao storage e conclui o upload.
+2. O worker valida o arquivo, extrai duração e metadados, gera a thumbnail e marca o vídeo como `ready` ou `failed`. Com o worker parado, os vídeos esperam na fila.
+3. Uma varredura periódica cancela uploads abandonados há mais de 24 h e retoma vídeos parados.
 
 São aceitos MP4/MOV e WebM com H.264, VP8, VP9 ou AV1. HEVC (padrão do iPhone) é recusado.
 
@@ -216,7 +230,7 @@ green-field-ia-project/
 │   └── Dockerfile.dev
 ├── CLAUDE.md                            # Instruções para IA
 ├── FC Tube.fig                          # Design system do projeto (Figma)
-├── whiteboard.png                       # Quadro branco do projeto
+├── whiteboard.svg                       # Quadro branco do projeto
 └── README.md
 ```
 
@@ -226,7 +240,7 @@ green-field-ia-project/
 |------|-----------|--------|
 | **01** | Configuração Base do Projeto | ✅ Concluída |
 | **02** | Cadastro, Login e Gerenciamento de Conta | ✅ Concluída |
-| **03** | Upload e Processamento de Vídeos | 🚧 Backend implementado |
+| **03** | Upload e Processamento de Vídeos | 🚧 Backend concluído, frontend pendente |
 | **04** | Gerenciamento de Vídeos e Canal | ⏳ Planejada |
 | **05** | Página de Visualização do Vídeo | ⏳ Planejada |
 | **06** | Interações Sociais (Likes, Comentários, Inscrições) | ⏳ Planejada |
@@ -241,6 +255,9 @@ Detalhes completos em `docs/project-plan.md`.
 | Frontend | Next.js 16, React 19, TypeScript, Tailwind CSS 4, shadcn/ui, React Hook Form + Zod, iron-session, openapi-fetch |
 | Backend | NestJS 11, TypeScript, TypeORM, JWT, Argon2, Mailer (Handlebars) |
 | Banco de Dados | PostgreSQL 17 |
+| Storage | MinIO AIStor Free, AWS SDK v3 (S3) |
+| Fila | pg-boss (no PostgreSQL) |
+| Processamento de vídeo | FFmpeg / ffprobe 5.1 |
 | E-mail (dev) | Mailpit |
 | Containerização | Docker, Docker Compose |
 | Testes | Jest, Supertest (backend); Vitest, MSW, Playwright (frontend) |
